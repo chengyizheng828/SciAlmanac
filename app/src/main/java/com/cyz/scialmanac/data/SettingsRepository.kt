@@ -20,6 +20,118 @@ class SettingsRepository(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("scialmanac_settings", Context.MODE_PRIVATE)
 
+    // Unpublished notes stay separate from saved entries, exports and AI context.
+    fun readDraft(entry: DiaryEntity?): Pair<String, String>? {
+        val key = draftKey(entry)
+        val body = prefs.getString("draft_body$key", null) ?: return null
+        return body to prefs.getString("draft_tag$key", "").orEmpty()
+    }
+
+    fun writeDraft(entry: DiaryEntity?, value: Pair<String, String>?) {
+        val key = draftKey(entry)
+        prefs.edit().putString("draft_body$key", value?.first)
+            .putString("draft_tag$key", value?.second).apply()
+    }
+
+    var morningEnabled: Boolean
+        get() = prefs.getBoolean("morning_enabled", false)
+        set(value) = prefs.edit().putBoolean("morning_enabled", value).apply()
+
+    var morningMinute: Int
+        get() = prefs.getInt("morning_minute", 8 * 60).coerceIn(0, 1439)
+        set(value) = prefs.edit().putInt("morning_minute", value.coerceIn(0, 1439)).apply()
+
+    var lastMorningDate: String
+        get() = prefs.getString("morning_sent", "").orEmpty()
+        set(value) = prefs.edit().putString("morning_sent", value).apply()
+
+    var showProgress: Boolean
+        get() = prefs.getBoolean("progress", false)
+        set(value) = prefs.edit().putBoolean("progress", value).apply()
+
+    var timeout: Int
+        get() = prefs.getInt("timeout", 60)
+        set(value) = prefs.edit().putInt("timeout", value).apply()
+
+    var persona: String
+        get() = prefs.getString("persona", null) ?: "毒舌师兄"
+        set(value) = prefs.edit().putString("persona", value).apply()
+
+    var profileSeen: Boolean
+        get() = prefs.contains(KEY_KEYWORDS) || prefs.getBoolean("profile_seen", false)
+        set(value) = prefs.edit().putBoolean("profile_seen", value).apply()
+
+    fun rating(date: String) = prefs.getInt("rating:$date", -1)
+    fun rate(date: String, value: Int) = prefs.edit().putInt("rating:$date", value).apply()
+    internal fun snapshot(): Pair<BackupSettings, Map<String, Int>> {
+        val entries = prefs.all
+        fun counters(prefix: String) = entries.entries.mapNotNull { (key, value) ->
+            if (key.startsWith(prefix) && value is Int) key.removePrefix(prefix) to value else null
+        }.toMap()
+        val profiles = (0..2).map { index ->
+            // The active slot's saved copy is stale until the next switch.
+            if (index == slot) ApiProfile(apiBaseUrl, apiKey, model)
+            else ApiProfile(
+                entries["url:$index"] as? String ?: "https://api.openai.com/v1",
+                entries["key:$index"] as? String ?: "",
+                entries["model:$index"] as? String ?: "gpt-4o-mini",
+            )
+        }
+        val answers = entries.entries.mapNotNull { (key, value) ->
+            if (key.startsWith(KEY_ASK_PREFIX) && value is String) key.removePrefix(KEY_ASK_PREFIX) to value else null
+        }.toMap()
+        return BackupSettings(
+            profiles, slot, persona, timeout, profileKeywords, profileSeen, askOptions, diaryTags, yiJiPool,
+            memes, enableBlur, widgetTransparency, morningEnabled, morningMinute, showProgress,
+            answers, counters("again:"),
+        ) to counters("rating:").filterValues { it in 0..2 }
+    }
+
+    internal fun restore(config: BackupSettings?, ratings: Map<String, Int>) {
+        val editor = prefs.edit()
+        ratings.forEach { (date, value) -> editor.putInt("rating:$date", value) }
+        if (config != null) with(config) {
+            val current = profiles[activeSlot]
+            profiles.forEachIndexed { index, api ->
+                editor.putString("url:$index", api.url).putString("key:$index", api.key)
+                    .putString("model:$index", api.model)
+            }
+            editor.putInt("api_slot", activeSlot)
+                .putString(KEY_API_BASE, current.url).putString(KEY_API_KEY, current.key).putString(KEY_MODEL, current.model)
+                .putString("persona", persona).putInt("timeout", timeout)
+                .putBoolean("profile_seen", profileSeen)
+                .putString(KEY_KEYWORDS, profileKeywords.joinToString("、").takeIf { profileSeen || it.isNotEmpty() })
+                .putString(KEY_ASK_OPTIONS, writeStringList(askOptions))
+                .putString(KEY_DIARY_TAGS, writeStringList(diaryTags))
+                .putString(KEY_YIJI_POOL, writeStringList(yiJiPool))
+                .putString(KEY_MEMES, writeMemes(memes))
+                .putBoolean(KEY_BLUR, enableBlur).putInt(KEY_WIDGET_TRANSPARENCY, widgetTransparency)
+                .putBoolean("morning_enabled", morningEnabled).putInt("morning_minute", morningMinute)
+                .putBoolean("progress", showProgress)
+            answers.forEach { (key, value) -> editor.putString(KEY_ASK_PREFIX + key, value) }
+            attempts.forEach { (date, count) -> editor.putInt("again:$date", maxOf(count, this@SettingsRepository.attempts(date))) }
+        }
+        check(editor.commit()) { "设置保存失败，请检查存储空间" }
+    }
+
+    fun attempts(date: String) = prefs.getInt("again:$date", 0)
+    fun countAttempt(date: String) = prefs.edit().putInt("again:$date", attempts(date) + 1).apply()
+
+    val slot get() = prefs.getInt("api_slot", 0)
+
+    fun switchSlot(index: Int) {
+        require(index in 0..2)
+        if (slot == index) return
+        prefs.edit()
+            .putString("url:$slot", apiBaseUrl)
+            .putString("key:$slot", apiKey)
+            .putString("model:$slot", model)
+            .putString(KEY_API_BASE, prefs.getString("url:$index", "https://api.openai.com/v1"))
+            .putString(KEY_API_KEY, prefs.getString("key:$index", ""))
+            .putString(KEY_MODEL, prefs.getString("model:$index", "gpt-4o-mini"))
+            .putInt("api_slot", index).apply()
+    }
+
     var apiBaseUrl: String
         get() = prefs.getString(KEY_API_BASE, "https://api.openai.com/v1") ?: "https://api.openai.com/v1"
         set(value) = prefs.edit().putString(KEY_API_BASE, value.trim().trimEnd('/')).apply()
@@ -39,26 +151,33 @@ class SettingsRepository(context: Context) {
             .filter { it.isNotEmpty() }
         set(value) = prefs.edit().putString(KEY_KEYWORDS, value.joinToString("、")).apply()
 
+    var widgetTransparency: Int
+        get() = prefs.getInt(KEY_WIDGET_TRANSPARENCY, 20).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt(KEY_WIDGET_TRANSPARENCY, value.coerceIn(0, 100)).apply()
+
     var enableBlur: Boolean
         get() = prefs.getBoolean(KEY_BLUR, true)
         set(value) = prefs.edit().putBoolean(KEY_BLUR, value).apply()
 
     /** 问卦结果缓存：同一问题当天不重复问 AI。 */
+    fun askScope() = "$slot|$persona|"
+
+    fun cachedQuestions(date: String, scope: String): List<String> {
+        val prefix = KEY_ASK_PREFIX + date + "|" + scope
+        return prefs.all.keys.asSequence()
+            .filter { it.startsWith(prefix) }
+            .map { it.removePrefix(prefix) }
+            .filter { it.isNotBlank() }
+            .sorted()
+            .toList()
+    }
+
     fun getAskAnswer(date: String, question: String): String? =
         prefs.getString(KEY_ASK_PREFIX + date + "|" + question, null)
 
     fun putAskAnswer(date: String, question: String, answer: String) {
         prefs.edit().putString(KEY_ASK_PREFIX + date + "|" + question, answer).apply()
     }
-
-    /** 界面小提示：关闭后隐藏各处辅助说明小字（如日记卡的「长按可编辑」）。 */
-    var showHints: Boolean
-        get() = prefs.getBoolean(KEY_SHOW_HINTS, true)
-        set(value) = prefs.edit().putBoolean(KEY_SHOW_HINTS, value).apply()
-
-    var floatingBottomBar: Boolean
-        get() = prefs.getBoolean(KEY_FLOATING_BAR, true)
-        set(value) = prefs.edit().putBoolean(KEY_FLOATING_BAR, value).apply()
 
     /** 问卦快捷选项（首页问卦下拉里出现的常见操作）。 */
     var askOptions: List<String>
@@ -126,21 +245,19 @@ class SettingsRepository(context: Context) {
         private const val KEY_API_KEY = "api_key"
         private const val KEY_MODEL = "model"
         private const val KEY_KEYWORDS = "profile_keywords"
+        private const val KEY_WIDGET_TRANSPARENCY = "widget_transparency"
         private const val KEY_BLUR = "enable_blur"
-        private const val KEY_FLOATING_BAR = "floating_bottom_bar"
-        private const val KEY_SHOW_HINTS = "show_hints"
-        private const val KEY_ASK_PREFIX = "ask_cache|"
+        private const val KEY_ASK_PREFIX = "ask_cache_v2|"
         private const val KEY_ASK_OPTIONS = "ask_options"
         private const val KEY_DIARY_TAGS = "diary_tags"
         private const val KEY_YIJI_POOL = "yiji_pool"
         private const val KEY_MEMES = "memes"
 
-        const val DEFAULT_KEYWORDS =
-            "有机光电功能材料、OLED器件、有机太阳能电池OPV、旋涂成膜、真空蒸镀、手套箱、光致发光PL、量子效率、循环伏安CV、紫外可见吸收、器件封装、J-V测试"
+        const val DEFAULT_KEYWORDS = ""
 
-        val DIARY_TAGS = listOf("器件性能翻车", "旋涂翻车", "蒸镀故障", "手套箱事故", "仪器故障", "数据画图爆炸", "心态爆炸", "其他")
+        val DIARY_TAGS = listOf("样品制备", "实验操作", "仪器故障", "数据分析", "论文写作", "心态爆炸", "其他")
 
-        val DEFAULT_ASK_OPTIONS = listOf("旋涂/蒸镀新器件", "测光谱/跑J-V", "手套箱无水无氧操作", "写文章/处理数据")
+        val DEFAULT_ASK_OPTIONS = listOf("准备新样品", "预约仪器测试", "重复上次实验", "写文章/处理数据")
 
         val DEFAULT_MEMES = listOf(
             Meme("包的", "表示十拿九稳、稳了"),
@@ -157,4 +274,22 @@ class SettingsRepository(context: Context) {
                 instance ?: SettingsRepository(context.applicationContext).also { instance = it }
             }
     }
+}
+
+// Keep legacy keys for new entries. A stale edit must never replace a newer revision.
+internal fun draftKey(entry: DiaryEntity?) =
+    if (entry == null) "" else ":${entry.id}:${entry.createdAt}:${entry.updatedAt}"
+
+internal fun draftValue(entry: DiaryEntity?, body: String, tag: String): Pair<String, String>? =
+    when {
+        entry == null && body.isBlank() -> null
+        entry != null && entry.content == body && entry.tag == tag -> null
+        else -> body to tag
+    }
+
+// Tag-only edits must preserve imported Markdown indentation and trailing line breaks.
+internal fun diarySaveValue(entry: DiaryEntity?, body: String, tag: String): Pair<String, String>? {
+    val content = if (entry?.content == body) body else body.trim()
+    if (content.isBlank()) return null
+    return draftValue(entry, content, tag)
 }

@@ -1,83 +1,100 @@
 package com.cyz.scialmanac.ui.screen.today
 
-import androidx.compose.animation.core.Animatable
+import com.cyz.scialmanac.ui.component.PairedButtons
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Circle
-import androidx.compose.material.icons.rounded.SentimentDissatisfied
-import androidx.compose.material.icons.rounded.SentimentVerySatisfied
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.graphicsLayer
-import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
-import androidx.activity.compose.BackHandler
 import com.cyz.scialmanac.ai.FortuneEngine
 import com.cyz.scialmanac.data.FortuneEntity
 import com.cyz.scialmanac.model.LuckLevel
 import com.cyz.scialmanac.ui.AppState
-import com.cyz.scialmanac.ui.util.BlurredBar
 import com.cyz.scialmanac.ui.util.rememberBlurBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import com.cyz.scialmanac.ui.util.LocalPageBackdrop
 
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -89,115 +106,193 @@ private fun decodeList(raw: String): List<String> =
     }
 
 @Composable
-fun TodayScreen(appState: AppState, bottomInnerPadding: Dp) {
+fun TodayScreen(
+    appState: AppState, bottomInnerPadding: Dp, active: Boolean, onConfigureAi: () -> Unit,
+) {
+    val date = appState.today.toString()
+    var onboarding by remember(appState.importVersion) { mutableStateOf(!appState.settings.profileSeen) }
+    val profile = rememberTextFieldState()
+    fun finish() {
+        appState.settings.profileSeen = true
+        onboarding = false
+    }
+    if (onboarding) {
+        GlassDialog(show = true, backdrop = LocalPageBackdrop.current, title = "你的研究方向", onDismissRequest = { finish() }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassTextField(state = profile, label = "研究方向与常用操作", modifier = Modifier.fillMaxWidth())
+                PairedButtons(
+                    left = "跳过", right = "保存",
+                    onLeft = { finish() },
+                    onRight = {
+                        appState.profileKeywords = profile.text.toString().split("、", ",", "，", "\n")
+                            .map { it.trim() }.filter { it.isNotEmpty() }
+                        appState.syncToRepo()
+                        finish()
+                    },
+                    rightEnabled = profile.text.isNotBlank(),
+                )
+            }
+        }
+    } else {
+        androidx.compose.runtime.key(date, appState.importVersion) { TodayPage(appState, bottomInnerPadding, date, active, onConfigureAi) }
+    }
+}
+
+@Composable
+private fun TodayPage(
+    appState: AppState, bottomInnerPadding: Dp, date: String,
+    active: Boolean, onConfigureAi: () -> Unit,
+) {
     val context = LocalContext.current
     val engine = remember { FortuneEngine(context, appState.settings) }
     val scope = rememberCoroutineScope()
     val scrollBehavior = MiuixScrollBehavior()
+    val listState = rememberLazyListState()
     val backdrop = rememberBlurBackdrop(appState.enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
     var fortune by remember { mutableStateOf<FortuneEntity?>(null) }
+    var reading by remember { mutableStateOf(true) }
     var generating by remember { mutableStateOf(false) }
-    var thinkingChars by remember { mutableIntStateOf(0) }
+    var task by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var resultKey by remember { mutableIntStateOf(0) }
-    var locked by remember { mutableStateOf(false) }
-    var showAskSheet by remember { mutableStateOf(false) }
+
+    var showAskDialog by remember { mutableStateOf(false) }
+    var resumeQuestion by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (active && resumeQuestion) {
+            showAskDialog = true
+            resumeQuestion = false
+        }
+    }
     var showRegenConfirm by remember { mutableStateOf(false) }
 
-    // 每日首次进入：加载今日卦象，还没有就自动开算
-    fun startGenerate() {
-        scope.launch {
-            generating = true
-            thinkingChars = 0
-            locked = false
-            val r = engine.generateToday { thinkingChars = it.length }
-            fortune = r.fortune
-            locked = r.locked
-            resultKey++
-            appState.fortuneVersion++
-            generating = false
+    fun generate(retry: Boolean, reference: FortuneEntity? = null) {
+        if (generating) return
+        generating = true
+        task = scope.launch {
+            try {
+                fortune = if (reference != null) engine.regenerateToday(reference)
+                    else engine.generateToday(date, retry)
+                resultKey++
+                appState.fortuneVersion++
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                resultKey = 0
+                throw e
+            } catch (e: Exception) {
+                if (fortune == null) {
+                    fortune = engine.save(FortuneEngine.localFallback(date))
+                    appState.fortuneVersion++
+                }
+                resultKey = 0
+                appState.errorMessage = e.message ?: "推算失败"
+            } finally {
+                generating = false
+            }
         }
     }
 
-    LaunchedEffect(Unit) {
-        val f = engine.todayFortune()
-        fortune = f
-        if (f == null) startGenerate()
+    LaunchedEffect(date) {
+        fortune = try {
+            engine.fortuneFor(date)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            reading = false
+            appState.errorMessage = "今日黄历读取失败，请重试"
+            return@LaunchedEffect
+        }
+        reading = false
+        if (fortune == null) generate(false)
+        else com.cyz.scialmanac.FortuneWidget.refresh(context, fortune)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // The top inset scrolls with the content. Even a short reading can pass under the glass.
+        val viewportHeight = (maxHeight - bottomInnerPadding).coerceAtLeast(0.dp)
         Scaffold(
             topBar = {
-                BlurredBar(backdrop) {
-                    TopAppBar(
-                        color = barColor,
-                        title = "今日黄历",
-                        scrollBehavior = scrollBehavior
-                    )
-                }
+                GlassTopAppBar(
+                    backdrop = backdrop,
+                    progressiveBlur = true,
+                    expandable = false,
+                    isContentScrolled = listState.canScrollBackward,
+                    title = "今日黄历",
+                    actions = { fortune?.let { com.cyz.scialmanac.DailyShareButton(it) } },
+                    scrollBehavior = scrollBehavior
+                )
             },
             popupHost = { },
             contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Horizontal)
         ) { innerPadding ->
+            val primary = MiuixTheme.colorScheme.primary
+            val accent = fortune?.let { LuckLevel.from(it.luckLevel).color } ?: primary
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop)
+                        .navigationBackdrop(bottomInnerPadding, primary, accent) else Modifier)
                     .scrollEndHaptic()
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .padding(horizontal = 12.dp),
-                contentPadding = innerPadding,
+                    .padding(horizontal = 16.dp),
+                // Inset the end of the list, not the viewport sampled by the floating bar.
+                contentPadding = PaddingValues(
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = bottomInnerPadding + innerPadding.calculateBottomPadding(),
+                ),
                 overscrollEffect = null,
             ) {
                 item {
                     Column(
-                        modifier = Modifier.padding(top = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = if (fortune != null && backdrop != null) viewportHeight else 0.dp)
+                            .padding(top = 8.dp, bottom = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         val (dateText, weekText) = engine.todayDisplay()
                         FortuneCard(
                             fortune = fortune,
                             dateText = dateText,
                             weekText = weekText,
+                            reading = reading,
+                            hasAi = appState.hasAi,
                             generating = generating,
                             resultKey = resultKey,
-                            locked = locked,
                             onRegenerate = {
-                                if (fortune == null) {
-                                    // 今日还没有卦象：直接推算
-                                    startGenerate()
-                                } else {
-                                    // 今日卦象已定：重算是「对着原卦再算一签类似的」，先警告反噬
-                                    showRegenConfirm = true
+                                val current = fortune
+                                when {
+                                    generating -> task?.cancel()
+                                    current == null -> generate(true)
+                                    !appState.hasAi -> onConfigureAi()
+                                    FortuneEngine.isOffline(current) -> generate(true)
+                                    else -> showRegenConfirm = true
                                 }
                             },
                         )
-                        AskEntryCard(onOpen = { showAskSheet = true }, showHints = appState.showHints)
-                        Spacer(
-                            Modifier.height(
-                                bottomInnerPadding + if (!appState.floatingBar)
-                                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
-                            )
-                        )
+                        AskEntryCard(onOpen = { showAskDialog = true })
+                        fortune?.let { com.cyz.scialmanac.DailyExtras(it, appState) }
                     }
                 }
             }
         }
 
-        AskBottomSheet(
-            visible = showAskSheet,
+        AskDialog(
+            visible = showAskDialog,
             engine = engine,
             appState = appState,
-            bottomPadding = bottomInnerPadding,
-            onClose = { showAskSheet = false },
+            onClose = { showAskDialog = false },
+        onConfigureAi = {
+            showAskDialog = false
+            resumeQuestion = true
+            onConfigureAi()
+        },
         )
 
-        // 再算一签前的高斯警告：卦不可轻动，强行问天恐遭反噬
-        WindowDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             title = "再算一卦？",
             show = showRegenConfirm,
             onDismissRequest = { showRegenConfirm = false },
@@ -205,87 +300,162 @@ fun TodayScreen(appState: AppState, bottomInnerPadding: Dp) {
         ) {
             Column {
                 Text(
-                    text = "卦不可轻动。再算一签将基于今日卦象推演，卦意大致不变；但强行问天，恐遭实验反噬——柱子必堵、器件必短路、水氧必飙。确定要再算吗？",
+                    text = when (appState.settings.attempts(date)) {
+                        0 -> "天机尚可再问。"
+                        1 -> "你似乎对今天的安排颇有意见。"
+                        else -> "要不这黄历你来写？"
+                    },
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                 )
                 Spacer(Modifier.height(12.dp))
-                TextButton(
-                    text = "再算一签",
-                    onClick = {
+                PairedButtons(
+                    left = "取消", right = "再算一签",
+                    onLeft = { showRegenConfirm = false },
+                    onRight = {
                         showRegenConfirm = false
-                        val ref = fortune ?: return@TextButton
-                        scope.launch {
-                            generating = true
-                            thinkingChars = 0
-                            locked = false
-                            val r = engine.regenerateToday(ref) { thinkingChars = it.length }
-                            fortune = r.fortune
-                            resultKey++
-                            appState.fortuneVersion++
-                            generating = false
-                        }
+                        fortune?.let { generate(true, it) }
                     },
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                TextButton(
-                    text = "收手吧",
-                    onClick = { showRegenConfirm = false },
-                    colors = ButtonDefaults.textButtonColors(),
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
     }
 }
 
-/** AI 推算中的实时摘要动画：轮换签语。 */
-@Composable
-private fun ThinkingBlock() {
-    val tips = remember {
-        listOf(
-            "正在翻阅你的翻车日记…",
-            "正在摇卦，铜钱哐当作响…",
-            "正在给蒸镀机掐指一算…",
-            "正在询问手套箱里惰性气体的灵魂…",
-            "黄历大师眉头一皱…",
-        )
+// On short days there is only a plain surface under the navigation glass.
+// Give the bar a subtle, theme-aware backdrop without putting controls underneath it.
+private fun Modifier.navigationBackdrop(height: Dp, primary: Color, accent: Color) = drawWithCache {
+    val y = size.height - height.toPx() * .58f
+    val radius = minOf(size.width * .34f, 110.dp.toPx())
+    val left = Offset(size.width * .26f, y)
+    val right = Offset(size.width * .75f, y)
+    val cool = Brush.radialGradient(listOf(primary.copy(alpha = .14f), Color.Transparent), left, radius)
+    val warm = Brush.radialGradient(listOf(accent.copy(alpha = .12f), Color.Transparent), right, radius)
+    onDrawBehind {
+        drawCircle(cool, radius, left)
+        drawCircle(warm, radius, right)
     }
-    var tipIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1500)
-            tipIndex = (tipIndex + 1) % tips.size
+}
+
+/** Keep the orbit phase in the draw pass so the card doesn't recompose every frame. */
+@Composable
+private fun ThinkingBlock(compact: Boolean = false) {
+    val primary = MiuixTheme.colorScheme.primary
+    val orbit = rememberInfiniteTransition(label = "orbit")
+    val phase = orbit.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
+        label = "electronPosition",
+    )
+    Canvas(Modifier.fillMaxWidth().height(if (compact) 52.dp else 144.dp).semantics {
+        contentDescription = "正在推算"
+        progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+    }) {
+        val angle = phase.value
+        val radius = size.height * 0.40f
+        val pulse = (1f + sin(angle * 2)) / 2f
+        val glow = radius * (1.1f + pulse * 0.25f)
+        drawCircle(Brush.radialGradient(listOf(primary.copy(alpha = 0.17f), Color.Transparent),
+            center, glow), glow)
+        val minor = radius * 0.37f
+        val line = Stroke(if (compact) 1.dp.toPx() else 1.5.dp.toPx())
+        repeat(3) { index ->
+            rotate(index * 60f + 8f * sin(angle)) {
+                drawOval(primary.copy(alpha = 0.28f), center - Offset(radius, minor),
+                    Size(radius * 2f, minor * 2f), style = line)
+                val t = angle + index * 2f
+                drawCircle(primary, radius * 0.088f, center + Offset(radius * cos(t), minor * sin(t)))
+            }
+        }
+        drawCircle(primary, radius * (0.105f + pulse * 0.04f))
+    }
+}
+
+@Composable
+private fun TypewriterText(
+    text: String,
+    animKey: Any,
+    color: Color,
+    immediate: Boolean = false,
+    reserveHeight: Boolean = false,
+) {
+    val formatted = com.cyz.scialmanac.rememberReading(text)
+    var shown by remember(animKey) { mutableIntStateOf(if (immediate) formatted.length else 0) }
+    LaunchedEffect(animKey, text, immediate) {
+        if (immediate) shown = formatted.length
+        while (shown < formatted.length) {
+            val next = (shown + 1 + (formatted.length - shown) / 20).coerceAtMost(formatted.length)
+            shown = if (formatted[next - 1].isHighSurrogate() && next < formatted.length) next + 1 else next
+            delay(22)
         }
     }
-    Column {
+    Box {
+        if (reserveHeight && shown < formatted.length) {
+            Text(
+                text = formatted,
+                fontSize = 15.sp,
+                lineHeight = 24.sp,
+                color = Color.Transparent,
+                modifier = Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics { },
+            )
+        }
         Text(
-            text = tips[tipIndex],
-            fontSize = 13.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            text = formatted.subSequence(0, shown.coerceAtMost(formatted.length)),
+            fontSize = 15.sp,
+            lineHeight = 24.sp,
+            color = color,
         )
     }
 }
 
-/** 逐个出字的文本。animKey 变化时重新播放。 */
 @Composable
-private fun TypewriterText(text: String, animKey: Any, color: Color) {
-    var shown by remember(animKey) { mutableIntStateOf(0) }
-    LaunchedEffect(animKey) {
-        shown = 0
-        while (shown < text.length) {
-            delay(28)
-            shown = (shown + 2).coerceAtMost(text.length)
+private fun HomeSkeleton(cancel: (() -> Unit)?) {
+    val pulse = rememberInfiniteTransition(label = "home").animateFloat(
+        initialValue = .055f, targetValue = .115f,
+        animationSpec = infiniteRepeatable(tween(860), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "pulse",
+    )
+    val ink = MiuixTheme.colorScheme.onSurface
+    @Composable fun bar(fraction: Float, height: Int) {
+        Canvas(Modifier.fillMaxWidth(fraction).height(height.dp)) {
+            drawRoundRect(ink.copy(alpha = pulse.value), cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()))
         }
     }
-    Text(
-        text = text.take(shown),
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        color = color,
-    )
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clearAndSetSemantics {
+                    contentDescription = "正在加载今日黄历"
+                    progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    bar(.56f, 16)
+                    bar(.36f, 38)
+                }
+                if (cancel != null) TextButton(text = "取消", onClick = cancel)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(2) {
+                    Column(Modifier.weight(1f).background(ink.copy(alpha = .032f),
+                        androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        bar(.2f, 20)
+                        bar(.92f, 14)
+                        bar(.74f, 14)
+                        bar(.86f, 14)
+                    }
+                }
+            }
+        }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            bar(.3f, 20)
+            bar(1f, 15)
+            bar(.94f, 15)
+            bar(.62f, 15)
+        }
+    }
 }
 
 @Composable
@@ -293,105 +463,76 @@ private fun FortuneCard(
     fortune: FortuneEntity?,
     dateText: String,
     weekText: String,
+    reading: Boolean,
+    hasAi: Boolean,
     generating: Boolean,
     resultKey: Int,
-    locked: Boolean,
     onRegenerate: () -> Unit,
 ) {
+    if (fortune == null && (reading || generating)) {
+        HomeSkeleton(if (generating) onRegenerate else null)
+        return
+    }
     val level = LuckLevel.from(fortune?.luckLevel)
     // 颜色只按等级取标准色，不用 AI 返回的主题色，保证同一天同一级别人人一致
-    val themeColor = level.color
-    val isBad = level == LuckLevel.ZHONG_XIONG || level == LuckLevel.DA_XIONG
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.defaultColors(
-            color = themeColor.copy(alpha = if (isBad) 0.14f else 0.12f)
-        ),
-    ) {
-        Box {
-            Box(
-                modifier = Modifier.fillMaxWidth().height(150.dp).padding(16.dp),
-                contentAlignment = Alignment.BottomEnd
-            ) {
-                Icon(
-                    modifier = Modifier.size(90.dp),
-                    imageVector = if (isBad) Icons.Rounded.SentimentDissatisfied
-                    else Icons.Rounded.SentimentVerySatisfied,
-                    tint = themeColor.copy(alpha = 0.35f),
-                    contentDescription = null
-                )
-            }
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = dateText + " " + weekText,
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(Modifier.weight(1f))
+    val tint = androidx.compose.animation.animateColorAsState(if (fortune == null) MiuixTheme.colorScheme.primary else level.color, label = "fortuneTint")
+    val themeColor = tint.value
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().animateContentSize(tween(240)).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(dateText + "  " + weekText, fontSize = 14.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    if (fortune != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(level.label, fontSize = 38.sp, fontWeight = FontWeight.Bold, color = themeColor)
+                    }
+                }
                     TextButton(
                         text = when {
-                        generating -> "推算中…"
-                        fortune == null -> "今日算卦"
-                        else -> "重新算卦"
-                    },
+                            generating -> "取消"
+                            fortune == null -> "今日算卦"
+                        !hasAi -> "配置 AI"
+                            FortuneEngine.isOffline(fortune) -> "重试 AI"
+                            else -> "重新算卦"
+                        },
                         onClick = onRegenerate,
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        enabled = !generating
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = level.label,
-                    fontSize = 40.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = themeColor,
+            if (fortune == null) return@Column
+            Spacer(Modifier.height(12.dp))
+
+            Row(modifier = Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+                YiJiColumn(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    title = "宜",
+                    items = decodeList(fortune.yi),
+                    tint = Color(0xFF10B981),
                 )
-                Spacer(Modifier.height(12.dp))
-
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    YiJiColumn(
-                        modifier = Modifier.weight(1f),
-                        title = "宜",
-                        items = fortune?.let { decodeList(it.yi) } ?: emptyList(),
-                        tint = Color(0xFF10B981),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    YiJiColumn(
-                        modifier = Modifier.weight(1f),
-                        title = "忌",
-                        items = fortune?.let { decodeList(it.ji) } ?: emptyList(),
-                        tint = Color(0xFFEF4444),
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-                when {
-                    generating -> ThinkingBlock()
-                    fortune == null -> Text(
-                        text = "今日运势尚未推算，点击右上角「重新算卦」看看今天适不适合进实验室。",
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    locked -> Column {
-                        Text(
-                            text = "今日卦象已定，强行逆天改命恐遭实验反噬 🌚",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = fortune.aiComment,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            color = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                    else -> TypewriterText(
+                Spacer(Modifier.width(10.dp))
+                YiJiColumn(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    title = "忌",
+                    items = decodeList(fortune.ji),
+                    tint = Color(0xFFEF4444),
+                )
+            }
+        }
+    }
+    if (fortune != null) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("今日解读", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                if (generating) {
+                    ThinkingBlock(compact = true)
+                } else {
+                    TypewriterText(
                         text = fortune.aiComment,
                         animKey = fortune.date + "#" + resultKey,
                         color = MiuixTheme.colorScheme.onSurface,
+                        immediate = resultKey == 0,
+                        reserveHeight = true,
                     )
                 }
             }
@@ -406,14 +547,10 @@ private fun YiJiColumn(
     items: List<String>,
     tint: Color,
 ) {
-    Column(modifier = modifier) {
+    Column(modifier = modifier.background(tint.copy(alpha = 0.08f),
+        RoundedCornerShape(16.dp)).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Rounded.Circle,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(8.dp)
-            )
+            Box(Modifier.size(8.dp).background(tint, androidx.compose.foundation.shape.CircleShape))
             Spacer(Modifier.width(6.dp))
             Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = tint)
         }
@@ -423,10 +560,9 @@ private fun YiJiColumn(
         } else {
             for (item in items.take(3)) {
                 Text(
-                    text = "· " + item,
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    maxLines = 2,
+                    text = remember(item, title) { com.cyz.scialmanac.operation(item, title) },
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
                     color = MiuixTheme.colorScheme.onSurface,
                 )
             }
@@ -436,62 +572,63 @@ private fun YiJiColumn(
 
 /** 问卦入口卡片。 */
 @Composable
-private fun AskEntryCard(onOpen: () -> Unit, showHints: Boolean = true) {
+private fun AskEntryCard(onOpen: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = "今日科研问卦", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            if (showHints) Text(
-                text = "想做什么操作？先问一问今天的运势再动手。",
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Spacer(Modifier.height(10.dp))
-            TextButton(
-                text = "开始问卦",
-                onClick = onOpen,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        ArrowPreference(title = "今日科研问卦", onClick = onOpen)
     }
 }
 
-/** 底部弹出的问卦面板。 */
 @Composable
-private fun AskBottomSheet(
+private fun AskDialog(
     visible: Boolean,
     engine: FortuneEngine,
     appState: AppState,
-    bottomPadding: Dp,
     onClose: () -> Unit,
+    onConfigureAi: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     // 快捷选项来自设置页「问卦快捷选项」，可在设置里增删和拖动排序
-    val quickActions = appState.settings.askOptions
+    val repo = appState.settings
+    val day = appState.today.toString()
+    val profile = repo.askScope()
+    val quickActions = repo.askOptions
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    var history by remember(profile) { mutableStateOf(emptyList<String>()) }
     val questionState = rememberTextFieldState("")
     var asking by remember { mutableStateOf(false) }
-    var answer by remember { mutableStateOf("") }
+    var answer by remember(profile) { mutableStateOf("") }
     var answerKey by remember { mutableIntStateOf(0) }
     var fromCache by remember { mutableStateOf(false) }
-    var showQuickPick by remember { mutableStateOf(false) }
+    var answeredQuestion by remember { mutableStateOf("") }
 
-    // 返回键先收起面板，而不是直接退出应用
-    BackHandler(enabled = visible && !asking) { onClose() }
+    LaunchedEffect(visible, profile, asking) {
+        if (visible && !asking) {
+            history = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                repo.cachedQuestions(day, profile)
+            }
+        }
+    }
 
+    var askTask by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun ask() {
         val q = questionState.text.toString().trim()
         if (q.isEmpty() || asking) return
-        scope.launch {
+        askTask = scope.launch {
+            answeredQuestion = q
             asking = true
+            answerKey++
             answer = ""
             fromCache = false
             try {
-                val (text, cached) = engine.askFortune(q) { answer = it }
+                val (text, cached) = engine.askFortune(q) { partial ->
+                    // Only animate complete lines while Markdown delimiters may still be in flight.
+                    answer = partial.substringBeforeLast('\n', "")
+                }
                 answer = text
                 fromCache = cached
-                answerKey++
             } catch (e: Exception) {
+                answer = ""
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 appState.errorMessage = "问卦失败：" + (e.message ?: "未知错误")
             } finally {
                 asking = false
@@ -499,147 +636,86 @@ private fun AskBottomSheet(
         }
     }
 
-    // 面板与遮罩共用 Animatable：进入从底部滑入+遮罩淡入，退出向底部滑出+遮罩淡出
-    val panelOffset = remember { Animatable(1f) }
-    var render by remember { mutableStateOf(visible) }
-    LaunchedEffect(visible) {
-        if (visible) {
-            render = true
-            panelOffset.snapTo(1f)
-            panelOffset.animateTo(0f, animationSpec = tween(340))
-        } else {
-            panelOffset.animateTo(1f, animationSpec = tween(240))
-            render = false
+    fun choose(question: String) {
+        val pick = pickQuestion(question, day, profile, repo::getAskAnswer)
+        questionState.edit {
+            replace(0, length, pick.question)
+            selection = androidx.compose.ui.text.TextRange(length)
         }
+        answer = pick.answer.orEmpty()
+        answeredQuestion = if (pick.answer != null) pick.question else ""
+        fromCache = pick.answer != null
+        answerKey++
+        focus.clearFocus()
     }
-    if (render) {
-        Box(modifier = Modifier.fillMaxSize()) {
-        // 遮罩
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f * (1f - panelOffset.value)))
-                .clickable(onClick = { if (!asking) onClose() }, indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }),
-        )
-        // 底部面板滑入滑出动画（由父级 Transition 驱动，进入退出都完整播放）
-        // 面板位移挂在父级 Transition 上：进入从底部滑入、退出向底部滑出，首帧即处于初始值，不会跳过动画
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .graphicsLayer { translationY = panelOffset.value * size.height }
-                .fillMaxWidth()
-                .background(
-                    MiuixTheme.colorScheme.surface,
-                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                )
-                .padding(horizontal = 20.dp)
-                .padding(top = 12.dp, bottom = 20.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .background(
-                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f),
-                        RoundedCornerShape(2.dp),
-                    ),
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(text = "你想做什么操作？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
 
-            // 快捷操作下拉（选项在设置页「问卦快捷选项」里维护）
-            if (quickActions.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            RoundedCornerShape(12.dp),
+    GlassDialog(
+        show = visible,
+        backdrop = LocalPageBackdrop.current,
+        title = "今日科研问卦",
+        onDismissRequest = { if (!asking) onClose() },
+    ) {
+        val scroll = rememberScrollState()
+        LaunchedEffect(answerKey) { scroll.scrollTo(0) }
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll)) {
+            if (!asking && (quickActions.isNotEmpty() || history.isNotEmpty())) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val shortcut = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    val margin = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                    if (quickActions.isNotEmpty()) {
+                        GlassDropdownPreference(
+                            title = "常见操作", backdrop = LocalPageBackdrop.current,
+                            items = quickActions, selectedIndex = quickActions.indexOf(questionState.text.toString()),
+                            showValue = false, modifier = shortcut, insideMargin = margin,
+                            onSelectedIndexChange = { choose(quickActions[it]) },
                         )
-                        .clickable { showQuickPick = true }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    Text(
-                        text = "选择常见操作…",
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowDropDown,
-                        contentDescription = "展开",
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
+                    }
+                    if (history.isNotEmpty()) {
+                        GlassDropdownPreference(
+                            title = "今日问答", backdrop = LocalPageBackdrop.current,
+                            items = history, selectedIndex = history.indexOf(questionState.text.toString()),
+                            showValue = false, modifier = shortcut, insideMargin = margin,
+                            onSelectedIndexChange = { choose(history[it]) },
+                        )
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
             }
 
-            TextField(
+            GlassTextField(
                 state = questionState,
                 modifier = Modifier.fillMaxWidth(),
-                label = "输入你想做的实验操作…",
+                label = "实验操作",
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !asking,
             )
             Spacer(Modifier.height(12.dp))
-            TextButton(
-                text = if (asking) "占卜中…" else "开始卜卦",
-                onClick = { ask() },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                enabled = !asking && questionState.text.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
             if (asking) {
-                Spacer(Modifier.height(12.dp))
-                ThinkingBlock()
-            }
-            if (fromCache && !asking) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "今日已问过此事，卦象直接呈上 😏",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                TextButton(text = "取消", onClick = { askTask?.cancel() }, modifier = Modifier.fillMaxWidth())
+            } else {
+                PairedButtons(
+                    left = "取消", right = if (appState.hasAi) "问卦" else "配置 AI",
+                    onLeft = onClose,
+                    onRight = {
+                        focus.clearFocus()
+                        if (appState.hasAi) ask() else onConfigureAi()
+                    },
+                    rightEnabled = !appState.hasAi || questionState.text.isNotBlank(),
                 )
             }
-            if (answer.isNotEmpty() && !asking) {
-                Spacer(Modifier.height(10.dp))
-                TypewriterText(
-                    text = answer,
-                    animKey = answerKey,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-            }
-            Spacer(
-                Modifier.height(
-                    bottomPadding + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                )
-            )
-        }
-        }
-    }
-
-    WindowDialog(
-        title = "选择常见操作",
-        show = showQuickPick,
-        onDismissRequest = { showQuickPick = false },
-    ) {
-            Column {
-                for (a in quickActions) {
-                    TextButton(
-                        text = a,
-                        onClick = {
-                            questionState.edit { replace(0, length, a) }
-                            showQuickPick = false
-                        },
-                        colors = ButtonDefaults.textButtonColors(),
-                        modifier = Modifier.fillMaxWidth(),
+            Column(Modifier.fillMaxWidth().animateContentSize(tween(200))) {
+                if (asking && answer.isBlank()) {
+                    ThinkingBlock(compact = true)
+                } else if (answer.isNotBlank() && questionState.text.toString().trim() == answeredQuestion) {
+                    Spacer(Modifier.height(16.dp))
+                    TypewriterText(
+                        text = answer,
+                        animKey = answerKey,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        immediate = fromCache,
                     )
-                    Spacer(Modifier.height(4.dp))
                 }
             }
         }
+    }
 }

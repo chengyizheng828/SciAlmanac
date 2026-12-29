@@ -1,15 +1,12 @@
 package com.cyz.scialmanac.ui.component
 
 import android.view.HapticFeedbackConstants
-import android.view.View
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,19 +15,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,16 +36,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -59,9 +54,10 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import com.cyz.scialmanac.ui.util.LocalPageBackdrop
 import kotlin.math.roundToInt
 
 /**
@@ -76,127 +72,108 @@ fun ReorderableColumn(
     modifier: Modifier = Modifier,
     rowHeight: Dp = 52.dp,
     onDraggingChange: (Boolean) -> Unit = {},
+    locked: Set<String> = emptySet(),
     row: @Composable (item: String, isDragging: Boolean, dragHandle: Modifier) -> Unit,
 ) {
-    val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
-    val view: View = LocalView.current
+    val rowPx = with(LocalDensity.current) { rowHeight.roundToPx().toFloat() }
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
-    var display by remember { mutableStateOf(items) }
-    // 拖动期间 display 顺序保持不变，只做视觉位移；
-    // 避免重组交换列表项导致手势协程被 pointerInput key 变化取消、
-    // 事件停止消费后被列表滚动抢走。
-    var dragIndex by remember { mutableIntStateOf(-1) }
-    var dragTarget by remember { mutableIntStateOf(-1) }
+    val last = items.indexOfFirst { it in locked }.let { if (it < 0) items.lastIndex else it - 1 }
+    var origin by remember { mutableIntStateOf(-1) }
+    var target by remember { mutableIntStateOf(-1) }
     var settling by remember { mutableStateOf(false) }
-    val accumulated = remember { Animatable(0f) }
-    // 拖动中的实时位移用普通状态读写（受限协程内不能调用 Animatable 的挂起方法）
-    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    val latestItems by androidx.compose.runtime.rememberUpdatedState(items)
+    val currentReorder by androidx.compose.runtime.rememberUpdatedState(onReorder)
+    val currentDragging by androidx.compose.runtime.rememberUpdatedState(onDraggingChange)
+    DisposableEffect(Unit) {
+        onDispose { if (origin >= 0) currentDragging(false) }
+    }
 
-    LaunchedEffect(items) {
-        if (dragIndex == -1 && !settling) display = items
+    fun release(cancel: Boolean) {
+        if (origin < 0 || settling) return
+        val from = origin
+        if (cancel) target = from
+        val to = target
+        settling = true
+        scope.launch {
+            try {
+                // Start at the last pointer position, without snapping to an old animation value.
+                animate(offset, (to - from) * rowPx, animationSpec = spring(
+                    dampingRatio = 1f, stiffness = 650f,
+                )) { value, _ -> offset = value }
+                if (from != to && items == latestItems) {
+                    val reordered = items.toMutableList()
+                    reordered.add(to, reordered.removeAt(from))
+                    currentReorder(reordered)
+                }
+            } finally {
+                origin = -1
+                target = -1
+                offset = 0f
+                settling = false
+                currentDragging(false)
+            }
+        }
     }
 
     Column(modifier = modifier) {
-        display.forEachIndexed { index, item ->
-            val isDragging = index == dragIndex
-            val dragScale by animateFloatAsState(
-                targetValue = if (isDragging) 1.02f else 1f,
-                animationSpec = spring(stiffness = 900f, dampingRatio = 0.8f),
-                label = "dragScale",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(rowHeight)
-                    .zIndex(if (isDragging) 1f else 0f)
-                    .scale(dragScale)
-                    // 所有行的位移都由拖动项的实时偏移唯一驱动：拖动项滑过某行一半时
-                    // 该行才开始平滑让位；归位动画结束瞬间各行的位移恰好等于提交后的
-                    // 新位置，开始和结束都严丝合缝，不会抽搐。
-                    .offset {
-                        val acc = if (settling) accumulated.value else dragOffset
-                        val y = when {
-                            dragIndex == -1 -> 0
-                            index == dragIndex -> acc.roundToInt()
-                            index > dragIndex ->
-                                (-(acc - (index - dragIndex - 1) * rowPx).coerceIn(0f, rowPx)).roundToInt()
-                            else ->
-                                (-acc - (dragIndex - index - 1) * rowPx).coerceIn(0f, rowPx).roundToInt()
-                        }
-                        IntOffset(0, y)
-                    }
-            ) {
-                row(
-                    item,
-                    isDragging,
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .pointerInput(item) {
-                            // 手动手势：长按触发后立刻消费该手指的全部事件，
-                            // 列表滚动拿不到任何未消费的移动事件，彻底告别手势抢夺。
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val longPress = awaitLongPressOrCancellation(down.id)
-                                if (longPress != null && !settling) {
-                                    longPress.consume()
-                                    dragIndex = display.indexOf(item)
-                                    dragTarget = dragIndex
-                                    dragOffset = 0f
-                                    onDraggingChange(true)
+        items.forEachIndexed { index, item ->
+            key(item) {
+                val lifted = index == origin
+                val slot = when {
+                    origin < 0 -> index
+                    lifted -> target
+                    index > origin && index <= target -> index - 1
+                    index < origin && index >= target -> index + 1
+                    else -> index
+                }
+                // Absolute positions survive the final list mutation without a second animation.
+                val position = animateFloatAsState(slot * rowPx,
+                    spring(dampingRatio = 0.92f, stiffness = 560f), label = "rowPosition")
+                val lift = animateFloatAsState(if (lifted && !settling) 1f else 0f,
+                    spring(dampingRatio = 1f, stiffness = 550f), label = "rowLift")
+                Box(Modifier.fillMaxWidth().height(rowHeight).zIndex(if (lifted) 1f else 0f)
+                    .graphicsLayer {
+                        translationY = if (lifted) offset else position.value - index * rowPx
+                        scaleX = 1f - 0.035f * lift.value
+                        scaleY = 1f - 0.035f * lift.value
+                        shadowElevation = 9.dp.toPx() * lift.value
+                        shape = RoundedCornerShape(14.dp * lift.value)
+                        clip = lift.value > 0f
+                    }) {
+                    val handle = Modifier.align(Alignment.CenterEnd).pointerInput(items, rowPx, last) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                if (origin == -1 && index <= last) {
+                                    origin = index
+                                    target = index
+                                    offset = 0f
+                                    currentDragging(true)
                                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                        if (change == null || !change.pressed) break
-                                        val deltaY = change.positionChange().y
-                                        change.consume()
-                                        if (deltaY != 0f) {
-                                            dragOffset += deltaY
-                                            var target = dragIndex
-                                            var rest = dragOffset
-                                            while (rest > rowPx / 2 && target < display.lastIndex) {
-                                                target += 1
-                                                rest -= rowPx
-                                            }
-                                            while (rest < -rowPx / 2 && target > 0) {
-                                                target -= 1
-                                                rest += rowPx
-                                            }
-                                            dragTarget = target
-                                        }
-                                    }
-                                    // 松手：拖动项先弹性归位到目标行，再一次性提交，避免闪现
-                                    val from = dragIndex
-                                    val to = dragTarget
-                                    val finalOffset = (to - from) * rowPx
-                                    settling = true
-                                    onDraggingChange(false)
-                                    scope.launch {
-                                        accumulated.snapTo(dragOffset)
-                                        accumulated.animateTo(
-                                            finalOffset,
-                                            spring(stiffness = 900f, dampingRatio = 0.85f),
-                                        )
-                                        if (from in display.indices && to in display.indices && from != to) {
-                                            val list = display.toMutableList()
-                                            list.add(to, list.removeAt(from))
-                                            display = list
-                                            onReorder(list)
-                                        }
-                                        dragIndex = -1
-                                        dragTarget = -1
-                                        dragOffset = 0f
-                                        accumulated.snapTo(0f)
-                                        settling = false
-                                    }
+                                }
+                            },
+                            onDragCancel = { if (origin == index) release(true) },
+                            onDragEnd = { if (origin == index) release(false) },
+                        ) { change, delta ->
+                            if (origin == index && !settling) {
+                                change.consume()
+                                offset = (offset + delta.y).coerceIn(-index * rowPx, (last - index) * rowPx)
+                                val next = (index + offset / rowPx).roundToInt().coerceIn(0, last)
+                                if (next != target) {
+                                    target = next
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
                             }
-                        },
-                )
+                        }
+                    }
+                    row(item, lifted, handle)
+                }
             }
         }
     }
 }
+
 /** 三横线拖动柄。 */
 @Composable
 fun DragHandle(tint: androidx.compose.ui.graphics.Color) {
@@ -225,7 +202,7 @@ fun StringListEditor(
     onDraggingChange: (Boolean) -> Unit = {},
     undeletable: Set<String> = emptySet(),
     addTitle: String = "添加选项",
-    addHint: String = "输入内容…",
+    addHint: String = "内容",
     defaults: List<String>? = null,
 ) {
     var showAdd by remember { mutableStateOf(false) }
@@ -242,6 +219,7 @@ fun StringListEditor(
             ReorderableColumn(
                 items = items,
                 onReorder = ::commitOrder,
+                locked = undeletable,
                 onDraggingChange = onDraggingChange,
             ) { item, isDragging, handle ->
                 Row(
@@ -255,7 +233,7 @@ fun StringListEditor(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = item,
+                        text = com.cyz.scialmanac.rememberReading(item),
                         fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -263,7 +241,7 @@ fun StringListEditor(
                     )
                     if (item !in undeletable) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                             contentDescription = "删除",
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier
@@ -279,8 +257,8 @@ fun StringListEditor(
                                 },
                         )
                         Spacer(Modifier.width(10.dp))
-                    }
-                    Box(
+                }
+                if (item !in undeletable) Box(
                         modifier = handle
                             .height(44.dp)
                             .width(44.dp),
@@ -292,26 +270,20 @@ fun StringListEditor(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.padding(horizontal = 4.dp)) {
-            TextButton(
-                text = "＋ 添加",
-                onClick = { showAdd = true },
-                colors = ButtonDefaults.textButtonColors(),
-                modifier = Modifier.weight(1f),
+        if (defaults != null) {
+            PairedButtons(
+                left = "添加", right = "恢复默认", highlightRight = false,
+                onLeft = { showAdd = true },
+                onRight = { onItemsChange(defaults) },
             )
-            if (defaults != null) {
-                Spacer(Modifier.width(10.dp))
-                TextButton(
-                    text = "恢复默认",
-                    onClick = { onItemsChange(defaults) },
-                    colors = ButtonDefaults.textButtonColors(),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        } else {
+            TextButton(text = "添加", onClick = { showAdd = true },
+                colors = ButtonDefaults.textButtonColorsPrimary(), modifier = Modifier.fillMaxWidth())
         }
     }
 
-    WindowDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         title = addTitle,
         show = showAdd,
         onDismissRequest = {
@@ -320,7 +292,7 @@ fun StringListEditor(
         },
     ) {
         Column {
-            TextField(
+            GlassTextField(
                 state = addState,
                 modifier = Modifier.fillMaxWidth(),
                 label = addHint,
@@ -336,7 +308,7 @@ fun StringListEditor(
                     showAdd = false
                 },
                 colors = ButtonDefaults.textButtonColorsPrimary(),
-                enabled = addState.text.isNotBlank(),
+                enabled = addState.text.isNotBlank() && addState.text.toString().trim() !in items,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -384,7 +356,7 @@ fun MemeListEditor(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = text,
+                            text = com.cyz.scialmanac.rememberReading(text),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -392,7 +364,7 @@ fun MemeListEditor(
                         )
                         if (!meme?.usage.isNullOrBlank()) {
                             Text(
-                                text = meme!!.usage,
+                                text = com.cyz.scialmanac.rememberReading(meme.usage),
                                 fontSize = 11.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 maxLines = 1,
@@ -401,7 +373,7 @@ fun MemeListEditor(
                         }
                     }
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                         contentDescription = "删除",
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier
@@ -422,26 +394,20 @@ fun MemeListEditor(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.padding(horizontal = 4.dp)) {
-            TextButton(
-                text = "＋ 添加热梗",
-                onClick = { showAdd = true },
-                colors = ButtonDefaults.textButtonColors(),
-                modifier = Modifier.weight(1f),
+        if (defaults != null) {
+            PairedButtons(
+                left = "添加", right = "恢复默认", highlightRight = false,
+                onLeft = { showAdd = true },
+                onRight = { onMemesChange(defaults) },
             )
-            if (defaults != null) {
-                Spacer(Modifier.width(10.dp))
-                TextButton(
-                    text = "恢复默认",
-                    onClick = { onMemesChange(defaults) },
-                    colors = ButtonDefaults.textButtonColors(),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        } else {
+            TextButton(text = "添加", onClick = { showAdd = true },
+                colors = ButtonDefaults.textButtonColorsPrimary(), modifier = Modifier.fillMaxWidth())
         }
     }
 
-    WindowDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         title = "添加热梗",
         show = showAdd,
         onDismissRequest = {
@@ -451,17 +417,17 @@ fun MemeListEditor(
         },
     ) {
         Column {
-            TextField(
+            GlassTextField(
                 state = textState,
                 modifier = Modifier.fillMaxWidth(),
-                label = "热梗本身，例如：包的",
+                label = "热梗",
                 lineLimits = TextFieldLineLimits.SingleLine,
             )
             Spacer(Modifier.height(10.dp))
-            TextField(
+            GlassTextField(
                 state = usageState,
                 modifier = Modifier.fillMaxWidth(),
-                label = "用法 / 由来（可选）…",
+                label = "用法或由来（可选）",
                 lineLimits = TextFieldLineLimits.SingleLine,
             )
             Spacer(Modifier.height(12.dp))
@@ -477,7 +443,7 @@ fun MemeListEditor(
                     showAdd = false
                 },
                 colors = ButtonDefaults.textButtonColorsPrimary(),
-                enabled = textState.text.isNotBlank(),
+                enabled = textState.text.isNotBlank() && memes.none { it.text == textState.text.toString().trim() },
                 modifier = Modifier.fillMaxWidth(),
             )
         }

@@ -21,20 +21,25 @@ import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.util.concurrent.TimeUnit
 
-class AiClient(private val settings: SettingsRepository) {
+class AiClient(settings: SettingsRepository) {
+    private val apiBaseUrl = settings.apiBaseUrl
+    private val apiKey = settings.apiKey
+    private val model = settings.model
+
 
     private val json = Json { ignoreUnknownKeys = true }
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(settings.timeout.toLong(), TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    val isConfigured: Boolean get() = settings.apiBaseUrl.isNotBlank() && settings.apiKey.isNotBlank()
+    val isConfigured: Boolean get() = apiBaseUrl.isNotBlank() && apiKey.isNotBlank()
 
     private fun chatRequest(messages: List<Pair<String, String>>, stream: Boolean): Request {
         val body = buildJsonObject {
-            put("model", settings.model)
+            put("model", model)
             put("stream", stream)
             putJsonArray("messages") {
                 for ((role, content) in messages) {
@@ -46,18 +51,36 @@ class AiClient(private val settings: SettingsRepository) {
             }
         }.toString()
         return Request.Builder()
-            .url(settings.apiBaseUrl.trimEnd('/') + "/chat/completions")
-            .addHeader("Authorization", "Bearer " + settings.apiKey)
+            .url(apiBaseUrl.trimEnd('/') + "/chat/completions")
+            .addHeader("Authorization", "Bearer " + apiKey)
             .addHeader("Content-Type", "application/json")
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
     }
 
+    private suspend fun requestBody(request: Request): String =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    cont.resumeWith(Result.failure(e))
+                }
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    cont.resumeWith(runCatching {
+                        response.use {
+                            val text = it.body.string()
+                            if (!it.isSuccessful) throw AiException(summarizeError(it.code, text))
+                            text
+                        }
+                    })
+                }
+            })
+        }
+
     /** Non-streaming chat. Returns message content or throws. */
     suspend fun chat(messages: List<Pair<String, String>>): String = withContext(Dispatchers.IO) {
-        val resp = client.newCall(chatRequest(messages, stream = false)).execute()
-        val body = resp.body?.string().orEmpty()
-        if (!resp.isSuccessful) throw AiException(summarizeError(resp.code, body))
+        val body = requestBody(chatRequest(messages, stream = false))
         val root = json.parseToJsonElement(body).jsonObject
         root["choices"]?.jsonArray
             ?.firstOrNull()?.jsonObject?.get("message")?.jsonObject
@@ -75,7 +98,11 @@ class AiClient(private val settings: SettingsRepository) {
             chatRequest(messages, stream = true),
             object : EventSourceListener() {
                 override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
-                    if (data == "[DONE]") return
+                    if (data == "[DONE]") {
+                        onClosed(eventSource)
+                        eventSource.cancel()
+                        return
+                    }
                     try {
                         val root = json.parseToJsonElement(data).jsonObject
                         val delta = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
@@ -90,12 +117,14 @@ class AiClient(private val settings: SettingsRepository) {
                 }
 
                 override fun onClosed(eventSource: EventSource) {
-                    if (cont.isActive) cont.resumeWith(Result.success(full.toString()))
+                    if (cont.isActive) cont.resumeWith(runCatching {
+                        full.toString().ifBlank { throw AiException("模型返回空内容") }
+                    })
                 }
 
                 override fun onFailure(eventSource: EventSource, t: Throwable?, response: okhttp3.Response?) {
                     if (cont.isActive) {
-                        val detail = response?.let { summarizeError(it.code, it.body?.string().orEmpty()) }
+                        val detail = response?.let { summarizeError(it.code, runCatching { it.body.string() }.getOrDefault("")) }
                         cont.resumeWith(Result.failure(t ?: AiException("流式请求失败" + (detail ?: ""))))
                     }
                 }
@@ -118,12 +147,10 @@ class AiClient(private val settings: SettingsRepository) {
     /** Fetch available model ids from the gateway. */
     suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url(settings.apiBaseUrl.trimEnd('/') + "/models")
-            .addHeader("Authorization", "Bearer " + settings.apiKey)
+            .url(apiBaseUrl.trimEnd('/') + "/models")
+            .addHeader("Authorization", "Bearer " + apiKey)
             .build()
-        val resp = client.newCall(req).execute()
-        val body = resp.body?.string().orEmpty()
-        if (!resp.isSuccessful) throw AiException(summarizeError(resp.code, body))
+        val body = requestBody(req)
         val root = json.parseToJsonElement(body).jsonObject
         root["data"]?.jsonArray
             ?.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }
@@ -135,10 +162,11 @@ class AiClient(private val settings: SettingsRepository) {
     /** Quick connectivity test. */
     suspend fun testConnection(): String = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url(settings.apiBaseUrl.trimEnd('/') + "/models")
-            .addHeader("Authorization", "Bearer " + settings.apiKey)
+            .url(apiBaseUrl.trimEnd('/') + "/models")
+            .addHeader("Authorization", "Bearer " + apiKey)
             .build()
         val resp = client.newCall(req).execute()
+        resp.close()
         if (resp.isSuccessful) {
             "连接成功 (HTTP " + resp.code + ")"
         } else {

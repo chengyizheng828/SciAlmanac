@@ -1,0 +1,103 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_glass"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_science" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="9dp">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView
+                style="@style/WidgetLine.Date"
+                android:id="@+id/date"
+                android:layout_height="0dp"
+                android:layout_weight="2"
+                android:text="@string/nav_today" />
+            <TextView
+                style="@style/WidgetLine.Luck"
+                android:id="@+id/luck"
+                android:layout_height="0dp"
+                android:layout_weight="3" />
+            <TextView
+                style="@style/WidgetLine"
+                android:id="@+id/mood"
+                android:layout_height="0dp"
+                android:layout_weight="2"
+                android:autoSizeMaxTextSize="23sp"
+                android:text="🤓" />
+        </LinearLayout>
+        <TextView
+            android:layout_width="1dp"
+            android:layout_height="match_parent"
+            android:layout_marginHorizontal="6dp"
+            android:background="@color/widget_divider" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="2.4"
+            android:gravity="center"
+            android:orientation="vertical">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="horizontal">
+                <TextView
+                    style="@style/WidgetLine.Label"
+                    android:id="@+id/good_label"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="@string/widget_yi"
+                    android:textColor="@color/widget_good" />
+                <TextView
+                    style="@style/WidgetLine"
+                    android:id="@+id/good"
+                    android:layout_width="0dp"
+                    android:layout_weight="5"
+                    android:gravity="center_vertical"
+                    android:maxLines="2"
+                    android:text="@string/widget_preview_good" />
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="horizontal">
+                <TextView
+                    style="@style/WidgetLine.Label"
+                    android:id="@+id/bad_label"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="@string/widget_ji"
+                    android:textColor="@color/widget_bad" />
+                <TextView
+                    style="@style/WidgetLine"
+                    android:id="@+id/bad"
+                    android:layout_width="0dp"
+                    android:layout_weight="5"
+                    android:gravity="center_vertical"
+                    android:maxLines="2"
+                    android:text="@string/widget_preview_bad" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

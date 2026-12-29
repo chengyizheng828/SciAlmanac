@@ -2,4 +2,10 @@
 <resources>
     <!-- 深色模式下启动屏与主界面背景（Miuix dark background #242424）一致，避免白屏闪过 -->
     <color name="splash_background">#FF242424</color>
+    <color name="widget_surface">#232834</color>
+    <color name="widget_title">#F4F5FD</color>
+    <color name="widget_date">#BBC4DD</color>
+    <color name="widget_good">#64D4AC</color>
+    <color name="widget_bad">#FFA4A8</color>
+    <color name="widget_divider">#2FFFFFFF</color>
 </resources>

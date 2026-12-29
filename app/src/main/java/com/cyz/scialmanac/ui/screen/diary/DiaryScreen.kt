@@ -1,166 +1,271 @@
 package com.cyz.scialmanac.ui.screen.diary
 
+import com.cyz.scialmanac.ui.component.PairedButtons
+import androidx.compose.foundation.layout.size
+import top.yukonga.miuix.kmp.icon.symbol.Book
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import com.cyz.scialmanac.data.draftValue
+import com.cyz.scialmanac.data.diarySaveValue
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.SnackbarDuration
+import top.yukonga.miuix.kmp.basic.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cyz.scialmanac.data.DatabaseHolder
 import com.cyz.scialmanac.data.DiaryEntity
-import com.cyz.scialmanac.data.SettingsRepository
 import com.cyz.scialmanac.ui.AppState
-import com.cyz.scialmanac.ui.util.BlurredBar
 import com.cyz.scialmanac.ui.util.rememberBlurBackdrop
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.basic.FloatingActionButton
+import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.window.WindowDialog
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import com.cyz.scialmanac.ui.util.LocalPageBackdrop
 
 @Composable
-fun DiaryScreen(appState: AppState, bottomInnerPadding: Dp) {
+fun DiaryScreen(appState: AppState, bottomInnerPadding: Dp, active: Boolean = true) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val scrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberBlurBackdrop(appState.enableBlur)
-    val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
 
-    var diaries by remember { mutableStateOf<List<DiaryEntity>>(emptyList()) }
+    val dao = remember(context) { DatabaseHolder.get(context).diaryDao() }
+    val index by remember(dao) {
+        dao.observeAll().map { DiaryIndex.build(it) }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val diaries = index?.entries.orEmpty()
+    val snackbar = remember { SnackbarHostState() }
     var editing by remember { mutableStateOf<DiaryEntity?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var menuEntry by remember { mutableStateOf<DiaryEntity?>(null) }
     // 每次打开编辑器自增，重置输入内容与标签选择
     var editorSession by remember { mutableIntStateOf(0) }
-    LaunchedEffect(showEditor) { if (showEditor) editorSession++ }
-
-    fun reload() {
-        scope.launch {
-            diaries = withContext(Dispatchers.IO) {
-                DatabaseHolder.get(context).diaryDao().latest(500)
-            }
-        }
+    var saving by remember { mutableStateOf(false) }
+    fun openEditor(entry: DiaryEntity? = null) {
+        if (saving) return
+        editing = entry
+        editorSession++
+        showEditor = true
     }
 
-    LaunchedEffect(Unit) { reload() }
+    val search = androidx.compose.foundation.text.input.rememberTextFieldState()
+    var tag by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var searching by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var focusOnOpen by remember { mutableStateOf(false) }
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val normalList = rememberLazyListState()
+    val resultList = rememberLazyListState()
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    fun closeSearch() {
+        focus.clearFocus()
+        searching = false
+        search.edit { replace(0, length, "") }
+        tag = null
+    }
+    androidx.activity.compose.BackHandler(active && searching) { closeSearch() }
+    LaunchedEffect(active) { if (!active && searching) closeSearch() }
+    LaunchedEffect(searching, tag, search.text.toString()) {
+        if (searching) resultList.scrollToItem(0)
+    }
+    val tags = index?.tags.orEmpty()
+    val query = if (searching) search.text.toString().trim() else ""
+    val lookup = remember(query) { DiarySearch(query) }
+    val terms = lookup.terms
+    val source = index
+    val filter = tag
+    val groups = when {
+        source == null -> null
+        source.unfiltered(lookup, filter) -> source.months
+        // Restarting a producer alone retains its last value until the next result.
+        else -> androidx.compose.runtime.key(source, terms, filter) {
+            androidx.compose.runtime.produceState<Map<String, List<DiaryEntity>>?>(null) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    source.results(lookup, filter)
+                }
+            }.value
+        }
+    }
+    LaunchedEffect(tags) {
+        if (source != null) tag = source.validTag(tag)
+    }
 
     Scaffold(
         topBar = {
-            BlurredBar(backdrop) {
-                TopAppBar(color = barColor, title = "挫折日记", scrollBehavior = scrollBehavior)
-            }
+            GlassTopAppBar(
+                backdrop = backdrop,
+                progressiveBlur = true,
+                expandable = false,
+                title = if (searching) lookup.title(filter, groups) else "挫折日记",
+                navigationIcon = {
+                    GlassIconButton(onClick = {
+                        if (searching) closeSearch() else {
+                            focusOnOpen = true
+                            searching = true
+                        }
+                    }) {
+                        if (searching) Icon(MiuixIcons.Symbol.ChevronBackward.toImageVector(), "返回")
+                        else Icon(MiuixIcons.Symbol.Search.toImageVector(), "搜索日记")
+                    }
+                },
+                scrollBehavior = scrollBehavior,
+            )
         },
         floatingActionButton = {
-            FloatingActionButton(
+            if (!searching) GlassFloatingActionButton(
+                backdrop = backdrop,
                 onClick = {
-                    editing = null
-                    showEditor = true
+                    openEditor()
                 },
                 modifier = Modifier.padding(bottom = bottomInnerPadding),
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "记一笔")
+                Icon(MiuixIcons.Symbol.Add.toImageVector(), contentDescription = "记一笔")
             }
+        },
+        snackbarHost = {
+            SnackbarHost(snackbar, Modifier.padding(bottom = if (searching) bottomInnerPadding else 0.dp))
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Horizontal)
     ) { innerPadding ->
         LazyColumn(
+            state = if (searching) resultList else normalList,
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .scrollEndHaptic()
                 .overScrollVertical()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 16.dp),
             contentPadding = innerPadding,
             overscrollEffect = null,
         ) {
-            item { Spacer(Modifier.height(12.dp)) }
-            if (diaries.isEmpty()) {
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "还没有翻车记录，实验生活居然如此顺利？",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                            Text(
-                                "点右下角 + 记录今天的崩溃瞬间。",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            if (searching) item(key = "search") {
+                LaunchedEffect(Unit) {
+                    if (focusOnOpen) {
+                        searchFocus.requestFocus()
+                        focusOnOpen = false
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        GlassTextField(state = search, label = "内容、日期或标签", modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                            lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine)
+                        if (tags.size > 1) {
+                            top.yukonga.miuix.kmp.glass.GlassDropdownPreference(
+                                title = "标签", backdrop = backdrop, items = tags,
+                                selectedIndex = tags.indexOf(tag).coerceAtLeast(0),
+                                onSelectedIndexChange = { tag = if (it == 0) null else tags[it] },
                             )
                         }
                     }
                 }
             }
-            items(diaries, key = { it.id }) { entry ->
-                DiaryCard(
-                    entry = entry,
-                    onLongPress = { menuEntry = entry },
-                    showHints = appState.showHints,
-                )
-                Spacer(Modifier.height(10.dp))
+            if (groups != null && groups.isEmpty()) {
+                item {
+                    Spacer(Modifier.height(36.dp))
+                    Column(modifier = Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(MiuixIcons.Symbol.Book.toImageVector(), contentDescription = null,
+                            modifier = Modifier.size(48.dp), tint = MiuixTheme.colorScheme.primary)
+                        Spacer(Modifier.height(16.dp))
+                                Text(
+                                    if (diaries.isEmpty()) "暂无日记" else "无匹配记录",
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                        if (searching && (query.isNotEmpty() || tag != null)) {
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(text = "清除筛选", onClick = {
+                            search.edit { replace(0, length, "") }
+                            tag = null
+                        })
+                    }
+                    if (!searching && diaries.isEmpty()) {
+                            Spacer(Modifier.height(16.dp))
+                            TextButton(text = "写第一篇日记", onClick = { openEditor() })
+                        }
+                    }
+                }
+            }
+            groups.orEmpty().forEach { (month, entries) ->
+                item(key = month) {
+                    top.yukonga.miuix.kmp.basic.SmallTitle(
+                        text = month.replace("-", " 年 ") + " 月  ·  " + entries.size + " 篇")
+                }
+                items(entries, key = { it.id }) { entry ->
+                    DiaryCard(
+                        entry = entry,
+                    terms = terms,
+                        onLongPress = { menuEntry = entry },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
             }
             item {
                 Spacer(
                     Modifier.height(
-                        bottomInnerPadding + 72.dp + if (!appState.floatingBar)
-                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+                        bottomInnerPadding + 72.dp
                     )
                 )
             }
@@ -172,8 +277,9 @@ fun DiaryScreen(appState: AppState, bottomInnerPadding: Dp) {
     var lastMenu by remember { mutableStateOf<DiaryEntity?>(null) }
     LaunchedEffect(menu) { if (menu != null) lastMenu = menu }
     val shownMenu = menu ?: lastMenu
-    WindowDialog(
-        title = "这条翻车记录",
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
+        title = shownMenu?.tag.orEmpty(),
         show = menu != null,
         onDismissRequest = { menuEntry = null },
         onDismissFinished = { menuEntry = null },
@@ -182,37 +288,43 @@ fun DiaryScreen(appState: AppState, bottomInnerPadding: Dp) {
             val m = shownMenu
             if (m != null) {
                 Text(
-                    text = "[" + m.tag + "] " + m.content,
+                    text = com.cyz.scialmanac.rememberReading(m.content),
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 3,
                 )
                 Spacer(Modifier.height(12.dp))
-                TextButton(
-                    text = "编辑",
-                    onClick = {
-                        editing = m
-                        showEditor = true
+                PairedButtons(
+                    left = "删除", right = "编辑",
+                    destructiveLeft = true,
+                    onLeft = {
                         menuEntry = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                TextButton(
-                    text = "删除",
-                    onClick = {
-                        menuEntry = null
+                        focus.clearFocus()
                         scope.launch {
-                            withContext(Dispatchers.IO) {
-                                DatabaseHolder.get(context).diaryDao().delete(m.id)
+                            if (dao.delete(m.id) == 0) return@launch
+                            val deletedDraft = appState.settings.readDraft(m)
+                            appState.settings.writeDraft(m, null)
+                            appState.fortuneVersion++
+                            val result = snackbar.showSnackbar(
+                                message = "已删除日记",
+                                actionLabel = "撤销",
+                                duration = SnackbarDuration.Long,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                if (dao.restoreIfAbsent(m) != -1L) {
+                                    appState.settings.writeDraft(m, deletedDraft)
+                                    appState.fortuneVersion++
+                                } else {
+                                    snackbar.showSnackbar("记录已存在，未覆盖")
+                                }
                             }
-                            reload()
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(color = Color(0xFFEF4444)),
-                    modifier = Modifier.fillMaxWidth(),
+                    onRight = {
+                        openEditor(m)
+                        menuEntry = null
+                    },
                 )
             }
         }
@@ -223,30 +335,29 @@ fun DiaryScreen(appState: AppState, bottomInnerPadding: Dp) {
         session = editorSession,
         initial = editing,
         tags = appState.settings.diaryTags,
-        onDismiss = { showEditor = false },
+        repo = appState.settings,
+        saving = saving,
+        onDismiss = { if (!saving) showEditor = false },
         onSave = { content, tag ->
-            scope.launch {
-                withContext(Dispatchers.IO) {
-                    val dao = DatabaseHolder.get(context).diaryDao()
-                    val existing = editing
-                    val now = System.currentTimeMillis()
-                    val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
-                    if (existing == null) {
-                        dao.upsert(
-                            DiaryEntity(
-                                date = dateFmt.format(Date()),
-                                content = content,
-                                tag = tag,
-                                createdAt = now,
-                                updatedAt = now,
-                            )
-                        )
-                    } else {
-                        dao.upsert(existing.copy(content = content, tag = tag, updatedAt = now))
+            if (!saving) {
+                saving = true
+                val existing = editing
+                scope.launch {
+                    try {
+                        val now = System.currentTimeMillis()
+                        val entry = existing?.copy(content = content, tag = tag, updatedAt = now)
+                            ?: DiaryEntity(date = java.time.LocalDate.now().toString(), content = content,
+                                tag = tag, createdAt = now, updatedAt = now)
+                        dao.upsert(entry)
+                        appState.settings.writeDraft(existing, null)
+                        showEditor = false
+                        appState.fortuneVersion++
+                    } catch (error: android.database.sqlite.SQLiteException) {
+                        appState.errorMessage = "日记未保存，请检查存储空间后重试"
+                    } finally {
+                        saving = false
                     }
                 }
-                showEditor = false
-                reload()
             }
         },
     )
@@ -256,46 +367,56 @@ fun DiaryScreen(appState: AppState, bottomInnerPadding: Dp) {
 @Composable
 private fun DiaryCard(
     entry: DiaryEntity,
+    terms: List<String>,
     onLongPress: () -> Unit,
-    showHints: Boolean = true,
 ) {
+    val threshold = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    var swipe by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val currentMenu by androidx.compose.runtime.rememberUpdatedState(onLongPress)
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
+                .pointerInput(entry.id, threshold) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { swipe = 0f },
+                        onDragCancel = { swipe = 0f },
+                        onDragEnd = {
+                            if (swipe <= -threshold) currentMenu()
+                            swipe = 0f
+                        },
+                        onHorizontalDrag = { change, delta ->
+                            swipe = (swipe + delta).coerceIn(-threshold * 1.5f, 0f)
+                            if (swipe < 0f) change.consume()
+                        },
+                    )
+                }
+                .graphicsLayer { translationX = swipe }
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = { },
+                    onClick = onLongPress,
                     onLongClick = onLongPress,
                 )
-                .padding(16.dp)
+                .fillMaxWidth().padding(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = entry.tag,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MiuixTheme.colorScheme.primary,
                 )
-                Spacer(Modifier.weight(1f))
                 Text(
-                    text = entry.date,
+                    text = entry.date.takeLast(5).replace("-", " / "),
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = entry.content,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-            )
-            Spacer(Modifier.height(2.dp))
-            if (showHints) Text(
-                text = "长按可编辑或删除",
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
-            )
+            com.cyz.scialmanac.ReadingText(entry.content, terms)
         }
     }
 }
@@ -306,26 +427,64 @@ private fun DiaryEditorDialog(
     session: Int,
     initial: DiaryEntity?,
     tags: List<String>,
+    repo: com.cyz.scialmanac.data.SettingsRepository,
+    saving: Boolean,
     onDismiss: () -> Unit,
     onSave: (content: String, tag: String) -> Unit,
 ) {
-    val contentState = remember(session) { TextFieldState(initial?.content ?: "") }
-    // 「其他」固定在标签列表末尾（设置页里不可删除、排序时自动沉底）
+    var draft by remember(session) { mutableStateOf(repo.readDraft(initial)) }
+    val body = draft?.first ?: initial?.content.orEmpty()
+    val contentState = remember(session) { TextFieldState(body, androidx.compose.ui.text.TextRange(body.length)) }
+    val selected = draft?.second ?: initial?.tag
     val otherIndex = tags.indexOf("其他")
-    var tagIndex by remember(session) { mutableIntStateOf(initial?.let { tags.indexOf(it.tag).takeIf { i -> i >= 0 } } ?: 0) }
-    val customTagState = remember(session) { TextFieldState(if (initial != null && tags.indexOf(initial.tag) < 0) initial.tag else "") }
+    var tagIndex by remember(session) {
+        mutableIntStateOf(if (selected == null) 0 else tags.indexOf(selected).takeIf { it >= 0 }
+            ?: otherIndex.coerceAtLeast(0))
+    }
+    val customTagState = remember(session) { TextFieldState(selected?.takeUnless { it in tags }.orEmpty()) }
+    fun selectedTag(): String = if (otherIndex >= 0 && tagIndex == otherIndex)
+        customTagState.text.toString().trim().ifBlank { "其他" }
+    else tags.getOrNull(tagIndex) ?: "其他"
 
-    WindowDialog(
-        title = if (initial == null) "记录新的翻车" else "编辑翻车记录",
+    fun saveValue() = diarySaveValue(initial, contentState.text.toString(), selectedTag())
+    val canSave by remember(session, tags) {
+        androidx.compose.runtime.derivedStateOf { saveValue() != null }
+    }
+
+    fun keepDraft() {
+        if (!show || saving) return
+        val value = contentState.text.toString()
+        repo.writeDraft(initial, draftValue(initial, value, selectedTag()))
+    }
+    if (show && !saving) {
+        LaunchedEffect(session) {
+            androidx.compose.runtime.snapshotFlow { contentState.text.toString() to selectedTag() }
+                .collectLatest {
+                    kotlinx.coroutines.delay(350)
+                    keepDraft()
+                }
+        }
+        androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { keepDraft() }
+    }
+
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
+        title = when {
+            initial != null && draft != null -> "继续编辑日记"
+            initial != null -> "编辑日记"
+            draft != null -> "继续写日记"
+            else -> "写日记"
+        },
         show = show,
-        onDismissRequest = onDismiss,
-        onDismissFinished = onDismiss,
+        onDismissRequest = { keepDraft(); onDismiss() },
     ) {
         Column {
-            TextField(
+            GlassTextField(
                 state = contentState,
                 modifier = Modifier.fillMaxWidth(),
-                label = "发生了什么？例如：蒸镀到一半真空度崩了，一锅电极全废…",
+                label = "实验记录",
+                enabled = !saving,
+                lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
             )
             Spacer(Modifier.height(12.dp))
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -338,25 +497,37 @@ private fun DiaryEditorDialog(
             }
             if (otherIndex >= 0 && tagIndex == otherIndex) {
                 Spacer(Modifier.height(10.dp))
-                TextField(
+                GlassTextField(
                     state = customTagState,
                     modifier = Modifier.fillMaxWidth(),
-                    label = "自定义标签…",
+                    label = "自定义标签",
                     lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
                 )
             }
-            Spacer(Modifier.height(14.dp))
-            TextButton(
-                text = "保存",
-                onClick = {
-                    val tag = if (otherIndex >= 0 && tagIndex == otherIndex)
-                        customTagState.text.toString().trim().ifBlank { "其他" } else tags[tagIndex]
-                    onSave(contentState.text.toString().trim(), tag)
-                },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth(),
-                enabled = contentState.text.isNotBlank(),
-            )
+            Spacer(Modifier.height(12.dp))
+            val save: () -> Unit = { saveValue()?.let { (body, tag) -> onSave(body, tag) } }
+            if (initial != null && draft != null) {
+                PairedButtons(
+                    left = "恢复原文", right = "保存",
+                    leftEnabled = !saving, rightEnabled = !saving && canSave,
+                    onLeft = {
+                        contentState.edit { replace(0, length, initial.content) }
+                        val index = tags.indexOf(initial.tag)
+                        tagIndex = if (index >= 0) index else otherIndex.coerceAtLeast(0)
+                        customTagState.edit { replace(0, length, if (index < 0) initial.tag else "") }
+                        repo.writeDraft(initial, null)
+                        draft = null
+                    },
+                    onRight = save,
+                )
+            } else {
+                TextButton(
+                    text = "保存", onClick = save,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saving && canSave,
+                )
+            }
         }
     }
 }

@@ -29,17 +29,30 @@ data class DiaryEntity(
     val date: String, // yyyy-MM-dd
     val content: String,
     val tag: String,
-    val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis(),
+    // Legacy JSON may omit timestamps. New notes supply both explicitly.
+    // A stable unknown value keeps repeated imports independent of the clock.
+    val createdAt: Long = 0L,
+    val updatedAt: Long = createdAt,
 )
+
+data class BackupCounts(val days: Int, val notes: Int) {
+    val isEmpty get() = days == 0 && notes == 0
+    fun summary() = "运势 $days 天 · 日记 $notes 篇"
+}
 
 @Dao
 interface FortuneDao {
+    @Query("SELECT (SELECT COUNT(*) FROM fortunes) AS days, (SELECT COUNT(*) FROM diaries) AS notes")
+    fun observeBackupCounts(): kotlinx.coroutines.flow.Flow<BackupCounts>
+
     @Query("SELECT * FROM fortunes WHERE date = :date")
     suspend fun get(date: String): FortuneEntity?
 
     @Query("SELECT * FROM fortunes WHERE date BETWEEN :start AND :end")
     suspend fun getBetween(start: String, end: String): List<FortuneEntity>
+
+    @Query("SELECT date FROM fortunes")
+    suspend fun dates(): List<String>
 
     @Query("SELECT * FROM fortunes ORDER BY date DESC LIMIT :limit")
     suspend fun latest(limit: Int): List<FortuneEntity>
@@ -47,12 +60,25 @@ interface FortuneDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: FortuneEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun restoreBatch(entries: List<FortuneEntity>)
+
     @Query("DELETE FROM fortunes WHERE date = :date")
     suspend fun delete(date: String)
 }
 
 @Dao
 interface DiaryDao {
+    @Query("SELECT * FROM diaries ORDER BY date DESC, id DESC")
+    fun observeAll(): kotlinx.coroutines.flow.Flow<List<DiaryEntity>>
+
+    // An import may have reused this ID during the undo window.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun restoreIfAbsent(entity: DiaryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreBatch(entries: List<DiaryEntity>)
+
     @Query("SELECT * FROM diaries ORDER BY date DESC, id DESC LIMIT :limit")
     suspend fun latest(limit: Int): List<DiaryEntity>
 
@@ -69,7 +95,7 @@ interface DiaryDao {
     suspend fun upsert(entity: DiaryEntity): Long
 
     @Query("DELETE FROM diaries WHERE id = :id")
-    suspend fun delete(id: Long)
+    suspend fun delete(id: Long): Int
 }
 
 @Database(entities = [FortuneEntity::class, DiaryEntity::class], version = 1, exportSchema = false)

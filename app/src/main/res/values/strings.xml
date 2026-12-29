@@ -5,4 +5,12 @@
     <string name="nav_calendar">运势日历</string>
     <string name="nav_diary">挫折日记</string>
     <string name="nav_settings">设置</string>
+    <string name="widget_title">今日科研黄历</string>
+    <string name="widget_description">今日运势与实验宜忌，随桌面尺寸调整</string>
+    <string name="widget_waiting">待推算</string>
+    <string name="widget_yi">宜</string>
+    <string name="widget_ji">忌</string>
+    <string name="widget_preview_luck">中吉</string>
+    <string name="widget_preview_good">整理数据 · 复核样品</string>
+    <string name="widget_preview_bad">覆盖原始数据</string>
 </resources>

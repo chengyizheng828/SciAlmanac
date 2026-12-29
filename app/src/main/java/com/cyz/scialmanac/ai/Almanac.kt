@@ -122,7 +122,14 @@ object Almanac {
         val gz = dayGanZhi(date)
         val zx = zhiXing(date)
         val hd = if (isHuangDao(zx)) "黄道日" else "黑道日"
-        return "【今日真实黄历】${gz}日，建除十二神「${zx}日」（${hd}）；" +
+        val terms = listOf("小寒", "大寒", "立春", "雨水", "惊蛰", "春分", "清明", "谷雨",
+            "立夏", "小满", "芒种", "夏至", "小暑", "大暑", "立秋", "处暑", "白露", "秋分",
+            "寒露", "霜降", "立冬", "小雪", "大雪", "冬至")
+        val near = terms[(date.monthValue - 1) * 2 + if (date.dayOfMonth < 14) 0 else 1]
+        val holiday = mapOf("01-01" to "元旦", "05-01" to "劳动节", "10-01" to "国庆节",
+            "09-10" to "教师节", "12-31" to "跨年夜")[date.toString().takeLast(5)]?.let { "，$it" }.orEmpty()
+        val weekday = "一二三四五六日"[date.dayOfWeek.value - 1]
+        return "星期$weekday，${near}前后$holiday。可自然结合时令。\n【今日真实黄历】${gz}日，建除十二神「${zx}日」（${hd}）；" +
             "值星宜：${YI[zx]}；值星忌：${JI[zx]}；" +
             "彭祖百忌：${PENG_GAN[gz.substring(0, 1)]}；${PENG_ZHI[gz.substring(1)]}。"
     }
